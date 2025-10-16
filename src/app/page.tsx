@@ -309,7 +309,7 @@ export default function HotelSearchPage() {
 
         {!loading && hotels.length === 0 && !error && (
           <p className="text-gray-500 text-center mt-8 text-lg">
-            No hotels found with images. Try different dates.
+            No hotels found. Try different dates.
           </p>
         )}
       </div>

@@ -1,54 +1,35 @@
 // app/api/hotel/route.js
 import { NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
-
-const CACHE_FILE = path.join(process.cwd(), "hotelsCache.json");
 
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
   const hid = searchParams.get("hid");
 
   if (!hid) {
-    return NextResponse.json({ error: "Missing hotel ID (hid)" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Missing hotel ID (hid)" },
+      { status: 400 }
+    );
   }
 
-  // ✅ Step 1: Try to read cached data first
-  let cache = {};
-  if (fs.existsSync(CACHE_FILE)) {
-    try {
-      cache = JSON.parse(fs.readFileSync(CACHE_FILE, "utf-8") || "{}");
-      // Your cache likely looks like: { "cacheKey": { hotels: [ ... ] } }
-      // So let's search through all cached hotels for this hid
-      const allHotels = Object.values(cache).flatMap(entry => entry.hotels || []);
-      const found = allHotels.find(h => String(h.hid) === String(hid));
-
-      if (found && !found.error) {
-        console.log(`✅ Serving hotel ${hid} from cache`);
-        return NextResponse.json({ hotel: found });
-      }
-    } catch (err) {
-      console.warn("⚠️ Could not read cache file:", err);
-    }
-  }
-
-  // --- Step 2: Fallback to API fetch if not in cache ---
+  // --- Step 1: Load environment variables ---
   const baseUrl = process.env.NEXT_PUBLIC_API_URL;
   const user = process.env.NEXT_PUBLIC_API_USER;
   const key = process.env.NEXT_PUBLIC_API_KEY;
 
   if (!baseUrl || !user || !key) {
-    console.error("🔴 ERROR: Missing API credentials or URL in .env.local");
+    console.error("❌ Missing API credentials or URL in environment variables");
     return NextResponse.json(
       { error: "Server configuration error: Missing API credentials" },
       { status: 500 }
     );
   }
 
+  // --- Step 2: Prepare API request ---
   const auth = Buffer.from(`${user}:${key}`).toString("base64");
   const url = `${baseUrl}/hotel/info/?data={"hid":${hid},"language":"en"}`;
 
-  console.log(`🌍 Fetching from Worldota API: ${url}`);
+  console.log(`🌍 Fetching hotel info from Worldota API: ${url}`);
 
   try {
     const res = await fetch(url, {
@@ -56,48 +37,35 @@ export async function GET(request) {
         Accept: "application/json",
         Authorization: `Basic ${auth}`,
       },
+      cache: "no-store", // ensures fresh data each time
     });
 
     if (!res.ok) {
-      const errorBody = await res.text();
-      console.error(`🔴 Worldota API Error (Status: ${res.status}):`, errorBody);
-      throw new Error(`Failed to fetch from provider. Status: ${res.status}`);
+      const errorText = await res.text();
+      console.error(`🔴 API error (Status: ${res.status}):`, errorText);
+      return NextResponse.json(
+        { error: `Failed to fetch from provider. Status: ${res.status}` },
+        { status: res.status }
+      );
     }
 
     const data = await res.json();
+    const hotelData = data?.data;
 
-    if (!data.data) {
-      throw new Error("Invalid response: missing 'data' object");
+    if (!hotelData) {
+      return NextResponse.json(
+        { error: "Invalid API response: missing data" },
+        { status: 500 }
+      );
     }
 
-    const hotelData = data.data;
-
-    // ✅ Step 3: Save this specific hotel to the cache for future use
-    let updated = false;
-    if (fs.existsSync(CACHE_FILE)) {
-      const cacheContent = fs.readFileSync(CACHE_FILE, "utf-8") || "{}";
-      cache = JSON.parse(cacheContent);
-      for (const key in cache) {
-        if (cache[key].hotels) {
-          const exists = cache[key].hotels.some(h => String(h.hid) === String(hid));
-          if (!exists) {
-            cache[key].hotels.push(hotelData);
-            updated = true;
-          }
-        }
-      }
-    }
-    if (!updated) {
-      // If cache was empty or no hotel arrays found
-      cache[`direct_${hid}`] = { hotels: [hotelData], timestamp: Date.now() };
-    }
-    fs.writeFileSync(CACHE_FILE, JSON.stringify(cache, null, 2), "utf-8");
-    console.log(`💾 Cached hotel ${hid} data successfully`);
-
-    // ✅ Return success response
+    console.log(`✅ Successfully fetched hotel ${hid}`);
     return NextResponse.json({ hotel: hotelData });
   } catch (err) {
-    console.error("🔴 API Fetch Error:", err);
-    return NextResponse.json({ error: err.message || "API Error" }, { status: 500 });
+    console.error("🔴 Error fetching hotel data:", err);
+    return NextResponse.json(
+      { error: "Failed to fetch hotel data" },
+      { status: 500 }
+    );
   }
 }

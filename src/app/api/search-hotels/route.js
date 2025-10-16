@@ -1,9 +1,5 @@
 import { NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
 import crypto from "crypto";
-
-const CACHE_FILE = path.join(process.cwd(), "hotelsCache.json");
 
 function getCacheKey({ checkin, checkout, guests, rooms, limit }) {
   const raw = JSON.stringify({ checkin, checkout, guests, rooms, limit });
@@ -17,18 +13,7 @@ export async function POST(req) {
     const REGION_ID = 6035025;
 
     const cacheKey = getCacheKey({ checkin, checkout, guests, rooms, limit });
-
-    // --- Load cache from file ---
-    let cache = {};
-    if (fs.existsSync(CACHE_FILE)) {
-      cache = JSON.parse(fs.readFileSync(CACHE_FILE, "utf-8") || "{}");
-    }
-
-    // ✅ Check if we already have cached data for these parameters
-    if (cache[cacheKey]?.hotels?.length > 0) {
-      console.log("✅ Returning hotels from cache for key:", cacheKey);
-      return NextResponse.json(cache[cacheKey]);
-    }
+    console.log("🔍 Request for cache key:", cacheKey);
 
     // --- Prepare payload ---
     const payload = {
@@ -59,7 +44,7 @@ export async function POST(req) {
 
     const auth = `Basic ${Buffer.from(`${user}:${key}`).toString("base64")}`;
 
-    // --- Step 1: Fetch hotels ---
+    // --- Step 1: Fetch hotel list ---
     const res = await fetch(`${baseUrl}/search/serp/region/`, {
       method: "POST",
       headers: {
@@ -70,6 +55,7 @@ export async function POST(req) {
     });
 
     if (!res.ok) {
+      console.error(`❌ Failed to fetch hotels: ${res.status} ${res.statusText}`);
       return NextResponse.json(
         { error: `Failed to fetch hotels: ${res.statusText}` },
         { status: res.status }
@@ -102,16 +88,13 @@ export async function POST(req) {
           const detailData = await detailRes.json();
           return detailData?.data || { hid };
         } catch (err) {
+          console.error("❌ Failed to fetch details for hotel:", hid, err);
           return { hid, error: "Fetch failed" };
         }
       })
     );
 
-    // ✅ Save new data into cache under unique key
-    cache[cacheKey] = { hotels: hotelDetails, timestamp: Date.now() };
-    fs.writeFileSync(CACHE_FILE, JSON.stringify(cache, null, 2), "utf-8");
-    console.log("💾 Cached data for key:", cacheKey);
-
+    // ✅ Return final response
     return NextResponse.json({ hotels: hotelDetails });
   } catch (err) {
     console.error("Server Error:", err);
